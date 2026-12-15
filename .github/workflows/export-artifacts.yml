@@ -13,28 +13,19 @@ jobs:
   export:
     runs-on: ubuntu-latest
     steps:
-      - name: Download Windows artifact from run 10
+      - name: Download Windows artifact from run 11
         uses: actions/download-artifact@v4
         with:
-          name: windows-moyi-10
-          run-id: 49472936038
+          name: windows-moyi-11
+          run-id: 49474429319
           github-token: ${{ github.token }}
           path: artifacts/win
-
-      - name: Download build log from run 10
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-build-logs-10
-          run-id: 49472936038
-          github-token: ${{ github.token }}
-          path: artifacts/log
 
       - name: Publish temp release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: temp-export-win10-20261215
-          name: temp export win10 (delete after download)
+          tag_name: temp-export-win11-20261215
+          name: temp export win11 FINAL (delete after download)
           files: |
             artifacts/win/*.exe
             artifacts/win/*.zip
-            artifacts/log/*.log
