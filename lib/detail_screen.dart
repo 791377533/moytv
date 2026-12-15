@@ -940,15 +940,42 @@ class _DetailScreenState extends State<DetailScreen> {
     // 以前全屏分支直接返回另一套 Scaffold，把播放器从 Column 里的
     // AspectRatio 挪到 Scaffold body 直下，父级一变原生画面重挂 →
     // 有声无画；GlobalKey 只保 Dart 侧 Element，不算保护。
+    final favorited = widget.store.following(drama.id) != null;
     final appBar = _embeddedFullscreen
         ? null
         : AppBar(
-            // 内嵌播放器打开时只留播放器左上角的常驻返回钮（关播放器
-            // 回海报），顶栏不重复画返回箭头；关闭后恢复顶栏返回。
-            automaticallyImplyLeading: _embeddedIndex == null,
+            // 常驻显式返回钮（用户 2026-12-15 令：详情页必须有返回按钮）。
+            automaticallyImplyLeading: false,
+            leading: IconButton(
+              key: const ValueKey('detail-back'),
+              tooltip: '返回',
+              icon: const Icon(Icons.arrow_back),
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
             toolbarHeight: television ? 64 : null,
             title: Text(drama.title, overflow: TextOverflow.ellipsis),
             actions: [
+              // 收藏剧集（追剧）：与“我的-追剧”共用 store.toggleFavorite。
+              IconButton(
+                key: const ValueKey('detail-favorite'),
+                tooltip: favorited ? '取消收藏' : '收藏剧集',
+                icon: Icon(
+                  favorited ? Icons.bookmark : Icons.bookmark_border,
+                ),
+                onPressed: allowed
+                    ? () {
+                        unawaited(widget.store.toggleFavorite(drama));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              favorited ? '已取消收藏' : '已加入收藏',
+                            ),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      }
+                    : null,
+              ),
               RefreshAction(
                 loading: _loading,
                 tooltip: '更新剧集信息',
