@@ -137,21 +137,14 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: 发布到 Release（每次构建覆盖更新固定 tag）
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-windows-latest
-          name: Windows 构建产物（每次构建覆盖更新）
-          files: |
-            dist/windows/*.exe
-            dist/windows/*.zip
-            dist/windows/SHA256SUMS.txt
-          generate_release_notes: false
+      # 不发布到 Release（用户 2026-12-15 令）：产物只作为本次运行的
+      # Actions artifact 保留，需要时从 artifact 下载，不对外公开分发。
 
-      - name: 发布失败日志（便于排查）
+      - name: 上传失败日志（便于排查）
         if: failure()
-        uses: softprops/action-gh-release@v2
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: build-windows-logs
-          name: Windows 构建失败日志（每次覆盖）
-          files: win-build.log
+          name: windows-build-logs-${{ github.run_number }}
+          path: win-build.log
+          retention-days: 7
+          if-no-files-found: ignore
