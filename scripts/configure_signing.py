@@ -22,13 +22,16 @@ names = ['ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD',
          'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
 values = [os.environ.get(name, '') for name in names]
 if not all(values):
-    raise SystemExit('Android 签名需要同时配置全部四个 Secrets。')
+    print('未配置全部四个签名 Secrets，跳过固定发布签名；')
+    print('android/app/build.gradle.kts 在无 key.properties 时会自动使用 debug 签名出预览包。')
+    properties_file.unlink(missing_ok=True)
+    raise SystemExit(0)
 try:
     data = base64.b64decode(''.join(values[0].split()), validate=True)
 except ValueError:
     raise SystemExit('ANDROID_KEYSTORE_BASE64 不是有效的 Base64。')
 if not data:
-    raise SystemExit('Android 签名文件为空。')
+    raise SystemExit('ANDROID_KEYSTORE_BASE64 解码后为空。')
 key_file.write_bytes(data)
 key_file.chmod(0o600)
 
