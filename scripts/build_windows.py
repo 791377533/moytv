@@ -26,5 +26,8 @@ with china_mirror_environment(environment, options.cn_mirrors, gradle=False) as 
                        cwd=root, env=env, check=True)
         subprocess.run([flutter, 'pub', 'get', '--enforce-lockfile'], cwd=root, env=env, check=True)
         subprocess.run([flutter, 'build', 'windows', '--release', '--no-pub', '--verbose', *variant.flutter_arguments], cwd=root, env=env, check=True)
+        # Windows py 源支持（2026-12-15）：把 CPython 运行时打进 bundle。
+        subprocess.run([sys.executable, str(root / 'scripts' / 'prepare_windows_python.py')],
+                       cwd=root, env=env, check=False)
         subprocess.run([sys.executable, str(root / 'scripts' / 'package_release.py'), '--platform', 'windows', *variant.arguments],
                        cwd=root, env=env, check=True)
