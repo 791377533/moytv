@@ -1,0 +1,58 @@
+name: temp export artifacts
+on:
+  push:
+    paths:
+      - '.github/workflows/export-artifacts-temp.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Find latest successful build runs
+        id: runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          WIN=$(gh api "repos/791377533/moytv/actions/workflows/build-windows.yml/runs?per_page=15" --jq '.workflow_runs[] | select(.status=="completed" and .conclusion=="success") | .id' | head -1)
+          AND=$(gh api "repos/791377533/moytv/actions/workflows/build-android.yml/runs?per_page=15" --jq '.workflow_runs[] | select(.status=="completed" and .conclusion=="success") | .id' | head -1)
+          echo "win=$WIN" >> "$GITHUB_OUTPUT"
+          echo "and=$AND" >> "$GITHUB_OUTPUT"
+          echo "WIN_RUN=$WIN AND_RUN=$AND"
+
+      - name: Download Windows artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dl/win
+          gh run download "${{ steps.runs.outputs.win }}" -D dl/win
+          echo "=== win files ==="
+          find dl/win -type f -printf '%p %s\n'
+
+      - name: Download Android artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dl/apk
+          gh run download "${{ steps.runs.outputs.and }}" -D dl/apk
+          echo "=== apk files ==="
+          find dl/apk -type f -printf '%p %s\n'
+
+      - name: Collect upload files
+        run: |
+          mkdir -p upload
+          find dl -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.apk' -o -name 'SHA256SUMS.txt' \) -exec cp -f {} upload/ \;
+          echo "=== upload files ==="
+          ls -l upload/
+          echo "=== checksums ==="
+          cat upload/SHA256SUMS.txt 2>/dev/null || true
+
+      - name: Publish temp release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: temp-export-20261215-final
+          name: temp export final
+          files: upload/*
