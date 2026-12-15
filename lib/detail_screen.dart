@@ -137,6 +137,10 @@ class _DetailScreenState extends State<DetailScreen> {
   bool _initialActionHandled = false;
   int? _embeddedIndex;
   bool _audioLine = false;
+  /// 播放源线路（vod_play_from 的 flag）：null=不过滤显示全部线路。
+  /// 多线路源（如「线路一/线路二/线路三」）默认展示第一条，避免把
+  /// 每条线路的 1..N 集混在一起显示成 3N 集。
+  String? _selectedFlag;
   double _embeddedPosition = 0;
   GlobalKey? _embeddedKey;
   bool _embeddedFullscreen = false;
@@ -451,6 +455,8 @@ class _DetailScreenState extends State<DetailScreen> {
       setState(() {
         _detail = detail;
         _loading = false;
+        // 新详情的线路集合可能不同，清掉旧线路选择让其回落到第一条。
+        _selectedFlag = null;
         _episodePage =
             resumeEpisodeIndex(
               detail.episodes,
@@ -626,9 +632,30 @@ class _DetailScreenState extends State<DetailScreen> {
     (episode) => (episode.raw['routes'] as List? ?? const []).isNotEmpty,
   );
 
+  /// 详情返回的播放源线路（vod_play_from → Episode.raw['flag']），
+  /// 按出现顺序去重。只有一条（或没有）线路时不构成分组。
+  List<String> _playFlags(DramaDetail detail) {
+    final flags = <String>[];
+    for (final ep in detail.episodes) {
+      final flag = (ep.raw['flag'] as String? ?? '').trim();
+      if (flag.isNotEmpty && !flags.contains(flag)) flags.add(flag);
+    }
+    return flags;
+  }
+
   List<Episode> _displayEpisodes(DramaDetail detail) {
-    if (!_audioLine) return detail.episodes;
-    return detail.episodes.map((episode) {
+    var source = detail.episodes;
+    // 多线路源：按选中的线路过滤，避免把每条线路的 1..N 集混在一起。
+    final flags = _playFlags(detail);
+    if (flags.length > 1) {
+      final flag = _selectedFlag ?? flags.first;
+      final filtered = source
+          .where((ep) => (ep.raw['flag'] as String? ?? '').trim() == flag)
+          .toList();
+      if (filtered.isNotEmpty) source = filtered;
+    }
+    if (!_audioLine) return source;
+    return source.map((episode) {
       final routes = episode.raw['routes'] as List? ?? const [];
       if (routes.isEmpty) return episode;
       final raw = Map<String, dynamic>.from(episode.raw);
@@ -945,6 +972,8 @@ class _DetailScreenState extends State<DetailScreen> {
         ? null
         : AppBar(
             // 常驻显式返回钮（用户 2026-12-15 令：详情页必须有返回按钮）。
+            // 原来依赖 automaticallyImplyLeading，从全屏流/内嵌态进入时会被
+            // 隐藏，导致详情页无返回键、只能靠系统返回。这里固定画一个。
             automaticallyImplyLeading: false,
             leading: IconButton(
               key: const ValueKey('detail-back'),
@@ -1253,6 +1282,7 @@ class _DetailScreenState extends State<DetailScreen> {
                                   child: _seriesSelector(drama),
                                 ),
                                 SliverToBoxAdapter(child: _lineSelector()),
+                                SliverToBoxAdapter(child: _playFlagSelector()),
                                 SliverToBoxAdapter(
                                   child: _episodeSummary(
                                     episodes,
@@ -2039,6 +2069,43 @@ class _DetailScreenState extends State<DetailScreen> {
             },
           ),
         ],
+      ),
+    );
+  }
+
+  /// 播放源线路切换：多路源（vod_play_from 多组）时显示，按线路分组，
+  /// 切换后选集区只显示该线路的集数，不再把所有线路混成一条长列表。
+  Widget _playFlagSelector() {
+    final detail = _detail;
+    if (detail == null) return const SizedBox.shrink();
+    final flags = _playFlags(detail);
+    if (flags.length < 2) return const SizedBox.shrink();
+    final selected = _selectedFlag ?? flags.first;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final flag in flags)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  key: ValueKey('play-flag-$flag'),
+                  label: Text(flag),
+                  selected: flag == selected,
+                  onSelected: (_) {
+                    if (flag == selected) return;
+                    setState(() {
+                      _selectedFlag = flag;
+                      _episodePage = 0;
+                      _embeddedIndex = null;
+                    });
+                  },
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
