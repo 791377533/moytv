@@ -13,21 +13,13 @@ jobs:
   export:
     runs-on: ubuntu-latest
     steps:
-      - name: Download Windows artifact from run 8
+      - name: Download Windows artifact from run 9
         uses: actions/download-artifact@v4
         with:
-          name: windows-moyi-8
-          run-id: 49467124915
+          name: windows-moyi-9
+          run-id: 49471276027
           github-token: ${{ github.token }}
           path: artifacts/win
-
-      - name: Download Android artifact from run 28
-        uses: actions/download-artifact@v4
-        with:
-          name: apk-moyi-arm64-v8a-28
-          run-id: 49467124946
-          github-token: ${{ github.token }}
-          path: artifacts/apk
 
       - name: Inspect
         run: find artifacts -type f -printf '%p %s bytes\n'
@@ -35,9 +27,8 @@ jobs:
       - name: Publish temporary release asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: temp-export-final-20261215
-          name: temp export final 2026-12-15 (delete after download)
+          tag_name: temp-export-win9-20261215
+          name: temp export win9 2026-12-15 (delete after download)
           files: |
             artifacts/win/*.exe
             artifacts/win/*.zip
-            artifacts/apk/*.apk
