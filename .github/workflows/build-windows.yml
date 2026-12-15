@@ -97,6 +97,16 @@ jobs:
       - name: 启用 Windows desktop
         run: flutter config --enable-windows-desktop
 
+      - name: 诊断工具链
+        run: |
+          go version
+          python --version
+          flutter --version
+          $gcc = Get-Command gcc -ErrorAction SilentlyContinue
+          Write-Host "gcc: $($gcc.Source)"
+          if ($gcc) { gcc --version | Select-Object -First 1 }
+          @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | ForEach-Object { Write-Host "ISCC $_ exists=$(Test-Path $_)" }
+
       - name: 构建 Go 内核 + Windows 安装包
         env:
           GOPROXY: https://proxy.golang.org,direct
@@ -106,7 +116,8 @@ jobs:
           $buildArgs = @()
           if ($env:VARIANT -eq 'moyi') { $buildArgs += '--all-sources' }
           Write-Host "构建参数：$buildArgs"
-          python scripts/build_windows.py @buildArgs
+          python scripts/build_windows.py @buildArgs 2>&1 | Tee-Object -FilePath win-build.log
+          if ($LASTEXITCODE -ne 0) { throw "构建失败，退出码 $LASTEXITCODE" }
 
       - name: 列出产物
         run: |
@@ -134,3 +145,11 @@ jobs:
             dist/windows/*.zip
             dist/windows/SHA256SUMS.txt
           generate_release_notes: false
+
+      - name: 发布失败日志（便于排查）
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-windows-logs
+          name: Windows 构建失败日志（每次覆盖）
+          files: win-build.log
