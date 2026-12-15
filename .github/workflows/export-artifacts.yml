@@ -1,0 +1,43 @@
+name: temp export artifacts
+
+on:
+  push:
+    paths:
+      - '.github/workflows/export-artifacts.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifact from run 5
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-moyi-5
+          run-id: 49454338772
+          github-token: ${{ github.token }}
+          path: artifacts/win
+
+      - name: Download Android artifact from run 17
+        uses: actions/download-artifact@v4
+        with:
+          name: apk-moyi-arm64-v8a-17
+          run-id: 49454522973
+          github-token: ${{ github.token }}
+          path: artifacts/apk
+
+      - name: Inspect
+        run: find artifacts -type f -printf '%p %s bytes\n'
+
+      - name: Publish temporary release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: temp-export-20261215
+          name: temp export 2026-12-15 (delete after download)
+          files: |
+            artifacts/win/*.exe
+            artifacts/win/*.zip
+            artifacts/apk/*.apk
