@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
 import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
@@ -278,6 +280,58 @@ class _SniffWebViewPageState extends State<SniffWebViewPage> {
     widget.onLoadFailed?.call(message);
   }
 
+  /// 桌面端（无 WebView）的 HTTP 嗅探：抓播放页正文，用 MediaSniffer
+  /// 的文本正则提取 m3u8/mp4 等直链，命中即回调起播。还处理两类常见
+  /// 情况：① URL 被 HTML 实体转义（&amp;）；② 相对路径 m3u8。
+  Future<void> _sniffOverHttp() async {
+    try {
+      final uri = Uri.parse(widget.pageUrl);
+      final headers = <String, String>{
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+            'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        ...widget.headers,
+      };
+      final resp = await http.get(uri, headers: headers).timeout(
+        const Duration(seconds: 20),
+      );
+      var text = resp.body;
+      // 有些站点正文是 JS 变量里的转义串，先反转义常见实体再匹配。
+      text = text
+          .replaceAll('&amp;', '&')
+          .replaceAll('\\/', '/')
+          .replaceAll(r'\u002F', '/');
+      var found = <String>[...MediaSniffer.extractFromText(text)];
+      // 相对地址补全：src="xxx.m3u8" 或 url:'/xx/index.m3u8'。
+      final rel = RegExp(
+        r'''["'](?:src|url|srcUrl|m3u8)[^:]*?["']\s*[:=]\s*["']([^"']+\.m3u8(?:\?[^"']*)?)["']''',
+        caseSensitive: false,
+      );
+      for (final m in rel.allMatches(text)) {
+        final raw = m.group(1);
+        if (raw == null) continue;
+        final abs = uri.resolve(raw).toString();
+        found.add(abs);
+      }
+      var changed = false;
+      for (final url in found) {
+        if (_service.add(url)) changed = true;
+      }
+      final preferred = _service.preferred;
+      if (!mounted) return;
+      if (changed) setState(() {});
+      if (preferred != null) {
+        _autoPlayed = true;
+        widget.onMediaFound(preferred);
+        return;
+      }
+      // HTTP 层没嗅到：告知调用方加载失败（换线/报错由它接管）。
+      _reportLoadFailed('桌面端未嗅到可播放地址');
+    } catch (error) {
+      if (!mounted) return;
+      _reportLoadFailed('嗅探失败：$error');
+    }
+  }
+
   /// 该 URL 是不是正在加载的页面本身（忽略查询串与锚点）：
   /// Android 的 onHttpError 不区分主框架与子资源，只认页面本身
   /// 的 URL 才报，子资源 404 不误报。
@@ -294,7 +348,14 @@ class _SniffWebViewPageState extends State<SniffWebViewPage> {
   void initState() {
     super.initState();
     _service = SnifferService(initialCandidates: widget.initialCandidates);
-    if (!_supported) return;
+    // Windows/macOS/Linux 桌面端 webview_flutter 无实现：改用 HTTP 抓取
+    // 播放页 HTML/JS，靠 MediaSniffer 的正则从文本里嗅 m3u8/mp4 直链。
+    // 嗅到就走与 WebView 相同的 onMediaFound 回调起播；嗅不到才显示
+    // 「当前平台不支持网页内嵌播放」，并报加载失败让调用方换线。
+    if (!_supported) {
+      unawaited(_sniffOverHttp());
+      return;
+    }
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
@@ -403,10 +464,20 @@ class _SniffWebViewPageState extends State<SniffWebViewPage> {
     final preferred = _service.preferred;
     if (widget.embedded) {
       if (_controller == null) {
+        // 桌面端 HTTP 嗅探进行中：给个轻量进度提示，嗅到会自动起播；
+        // 嗅不到会回调 onLoadFailed 由调用方换线/报错。这里不再把
+        // 「不支持」当成终态，避免用户以为彻底播不了。
         return Center(
-          child: Text(
-            '当前平台不支持网页内嵌播放',
-            style: TextStyle(color: colors.onSurfaceVariant),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(strokeWidth: 2),
+              const SizedBox(height: 12),
+              Text(
+                '正在解析网页播放地址…',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+              ),
+            ],
           ),
         );
       }
