@@ -14,6 +14,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+# Windows 控制台默认 cp1252，中文 print 会抛 UnicodeEncodeError 中断整个脚本。
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+except (AttributeError, ValueError):
+    pass
+
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / 'build' / 'windows' / 'x64' / 'runner' / 'Release'
 DEST = BUNDLE / 'python'
