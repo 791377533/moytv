@@ -1,3 +1,4 @@
+# Windows 构建脚本：含 CPython 运行时打包 + py 源桥接（2026-12-15 final）。
 import argparse
 import os
 import shutil
