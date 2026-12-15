@@ -105,6 +105,154 @@ def download():
     raise RuntimeError(f'CPython 下载失败: {last}')
 
 
+# 用户导入的 py 蜘蛛高频依赖；全部为纯 Python 包，跨平台可复制。
+# cryptography / pycryptodome 可选：红果脚本有纯 Python AES 兜底，不强依赖，
+# 但装上能显著加速解密；requests 是必需的（其 urllib 兜底在红果脚本里有 bug）。
+REQUIRED_PACKAGES = ['requests']
+OPTIONAL_PACKAGES = ['pycryptodome', 'cryptography']
+
+
+def _site_packages_of(interpreter):
+    """取指定解释器的 site-packages 路径（用解释器自己算，最准）。"""
+    import subprocess
+    code = ('import sysconfig,site;'
+            'print(sysconfig.get_paths().get("purelib") or site.getsitepackages()[0])')
+    try:
+        out = subprocess.check_output(
+            [interpreter, '-c', code],
+            text=True, stderr=subprocess.DEVNULL, timeout=30,
+        ).strip().splitlines()
+        for line in reversed(out):
+            line = line.strip()
+            if line and os.path.isdir(line):
+                return Path(line)
+    except Exception as ex:
+        print(f'读取 site-packages 失败: {ex}')
+    return None
+
+
+def _copy_packages(src_site, names, dest_site, required):
+    """从源 site-packages 复制包名（含 dist-info/metadata）到目标。"""
+    copied = []
+    if src_site is None:
+        return copied
+    for name in names:
+        # 规范化顶层包名（点号/中划线 -> 下划线），覆盖常见发行包名。
+        stems = {name, name.replace('-', '_'), name.split('.')[0].replace('-', '_')}
+        found = []
+        for item in src_site.iterdir():
+            top = item.name.split('-')[0]
+            if item.is_dir() and (item.name in stems or top in stems or
+                                  item.name.lower().startswith(tuple(s.lower() for s in stems))):
+                found.append(item)
+        if not found:
+            msg = f'  未找到包 {name} @ {src_site}'
+            print(msg if not required else 'WARNING: ' + msg)
+            continue
+        for item in found:
+            dst = dest_site / item.name
+            if dst.exists():
+                if dst.is_dir():
+                    shutil.rmtree(dst, ignore_errors=True)
+                else:
+                    dst.unlink()
+            if item.is_dir():
+                shutil.copytree(item, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dst)
+        copied.append(name)
+        print(f'  已复制依赖 {name}: {[f.name for f in found]}')
+    return copied
+
+
+def _download_wheels(dest_site):
+    """最后兜底：pip 不可用且构建机无依赖时，直接下载 wheel 解包。"""
+    import subprocess
+    try:
+        # 让 pip 下载到临时目录（download 只拉 wheel 不安装），再逐个解压。
+        tmp = DEST.parent / '_whl_stage'
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [sys.executable, '-m', 'pip', 'download', '--no-deps',
+             '--dest', str(tmp), *REQUIRED_PACKAGES],
+            text=True, capture_output=True, timeout=300,
+        )
+        if proc.returncode != 0:
+            print(f'wheel 下载失败: {(proc.stderr or "")[-200:]}')
+            return
+        for whl in tmp.glob('*.whl'):
+            with zipfile.ZipFile(whl) as zf:
+                zf.extractall(dest_site)
+            print(f'  解包 wheel: {whl.name}')
+        # 递归确保传递依赖（urllib3/idna/certifi/charset_normalizer）也在。
+        proc = subprocess.run(
+            [sys.executable, '-m', 'pip', 'download',
+             '--dest', str(tmp), *REQUIRED_PACKAGES],
+            text=True, capture_output=True, timeout=300,
+        )
+        if proc.returncode == 0:
+            for whl in tmp.glob('*.whl'):
+                with zipfile.ZipFile(whl) as zf:
+                    zf.extractall(dest_site)
+        shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as ex:
+        print(f'wheel 兜底异常: {ex}')
+
+
+def _install_thirdparty():
+    """把 requests（必需）与加密库（可选，加速）放进打包运行时。
+
+    优先 pip --target 直接装进 DEST/Lib/site-packages（自动处理依赖）；
+    失败则从构建机 site-packages 复制。任一必需包装不上仅告警，不阻断构建。
+    """
+    dest_site = DEST / 'Lib' / 'site-packages'
+    dest_site.mkdir(parents=True, exist_ok=True)
+    exe = DEST / 'python.exe'
+    installed = False
+    try:
+        import subprocess
+        all_pkgs = REQUIRED_PACKAGES + OPTIONAL_PACKAGES
+        print(f'pip 安装 py 蜘蛛依赖到 {dest_site}: {all_pkgs}')
+        # 用构建机解释器装（它有 pip 且已配好镜像源）；打包的 python.exe
+        # 复制自 CPython 但 site-packages 被排除、通常没有 pip，故不能直接用。
+        # --target 指定目标目录，构建机与打包均为 Python 3.11，wheel 兼容。
+        cmd = [sys.executable, '-m', 'pip', 'install', '--no-input',
+               '--disable-pip-version-check', '--target', str(dest_site), *all_pkgs]
+        proc = subprocess.run(cmd, text=True, capture_output=True, timeout=300)
+        if proc.returncode == 0:
+            print('pip 安装成功')
+            installed = True
+        else:
+            print(f'pip 安装失败，回退复制: {(proc.stderr or "")[-300:]}')
+    except Exception as ex:
+        print(f'pip 安装异常，回退复制: {ex}')
+
+    if not installed:
+        src_site = _site_packages_of(sys.executable)
+        print(f'从构建机复制依赖: {src_site}')
+        got = _copy_packages(src_site, REQUIRED_PACKAGES, dest_site, required=True)
+        _copy_packages(src_site, OPTIONAL_PACKAGES, dest_site, required=False)
+        # 构建机通常没装 requests：直接从 PyPI 下 wheel 解包作最后兜底。
+        if not got:
+            _download_wheels(dest_site)
+
+    # 自检：requests 必须能被打包解释器 import，否则导入源仍会失败。
+    try:
+        import subprocess
+        probe = subprocess.run(
+            [str(exe), '-c', 'import requests; print(requests.__version__)'],
+            text=True, capture_output=True, timeout=30,
+        )
+        if probe.returncode == 0:
+            print(f'requests 自检通过: {probe.stdout.strip()}')
+        else:
+            print(f'WARNING: requests 自检失败: {(probe.stderr or "")[-200:]}')
+    except Exception as ex:
+        print(f'WARNING: requests 自检异常: {ex}')
+
+
 def prepare():
     # 主路径：复制已安装 CPython（最可靠）
     if not _copy_installed_python():
@@ -127,6 +275,14 @@ def prepare():
                 lines.append('Lib\\site-packages')
             pth.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             print(f'已配置 {pth.name}: {lines}')
+
+    # 放入第三方依赖（2026-12-15）：用户导入的 py 蜘蛛（红果 rank/new、
+    # 路漫漫等）普遍直接 `import requests`，虽然脚本写了 urllib 兜底，但
+    # 兜底路径在红果脚本里有 bug（无 requests 时 categoryContent/detailContent
+    # 抛 AttributeError 返回空，界面表现就是「分类出不来 / 该站未返回详情」）。
+    # 打包时上面复制 CPython 明确排除了 site-packages，所以这里显式补装
+    # requests 及其纯 Python 依赖，保证导入源在 Windows 桌面端可用。
+    _install_thirdparty()
 
     # 放入 host 脚本（与 Android/iOS 同一份蜘蛛宿主 + Windows stdio 包装）。
     host_src = ROOT / 'android' / 'app' / 'src' / 'main' / 'python' / 'py_spider_host.py'
