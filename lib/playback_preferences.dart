@@ -1,7 +1,7 @@
 import 'picture_quality.dart';
 import 'video_enhancement_preferences.dart';
 
-const playbackSpeeds = [.5, .75, 1.0, 1.25, 1.5, 2.0, 3.0];
+const playbackSpeeds = [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 const holdSpeeds = [1.5, 2.0, 2.5, 3.0];
 const swipeSeekChoices = [15, 30, 60, 120];
 
@@ -105,7 +105,7 @@ class PlaybackPreferences {
     final preload = value['preload'] as bool? ?? true;
     final adBlock = value['adBlock'] as bool? ?? true;
     final holdSpeed = (value['holdSpeed'] as num? ?? 2).toDouble();
-    final swipeSeekSeconds = value['swipeSeekSeconds'] as int? ?? 60;
+    final swipeSeekSeconds = (value['swipeSeekSeconds'] as int? ?? 60);
     final autoPictureInPicture = value['autoPictureInPicture'] as bool? ?? true;
     if (!playbackSpeeds.contains(speed) ||
         !holdSpeeds.contains(holdSpeed) ||
