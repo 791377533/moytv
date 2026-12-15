@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'core_bridge.dart';
+import 'py_host_windows.dart';
 
 class PyRuntimeStatus {
   const PyRuntimeStatus({
@@ -138,10 +139,28 @@ class PyBridge {
   static Future<PyRuntimeStatus> _probe() async {
     final override = _testProbe;
     if (override != null) return override();
+    // Windows 桌面：走随安装包附带的 CPython 子进程桥。
+    if (Platform.isWindows) {
+      try {
+        final available = await WindowsPyHost.available();
+        if (available) {
+          return PyRuntimeStatus(
+            available: true,
+            python: await WindowsPyHost.pythonVersion(),
+          );
+        }
+        return const PyRuntimeStatus(
+          available: false,
+          detail: 'Windows 未找到 Python 运行时或宿主启动失败',
+        );
+      } catch (error) {
+        return PyRuntimeStatus(available: false, detail: error.toString());
+      }
+    }
     if (!Platform.isAndroid && !Platform.isIOS) {
       return const PyRuntimeStatus(
         available: false,
-        detail: '非 Android/iOS 平台',
+        detail: '非 Android/iOS/Windows 平台',
       );
     }
     try {
@@ -175,9 +194,14 @@ class PyBridge {
     final status = await PyBridge.status();
     if (!status.available) return null;
     try {
-      final raw = await _channel
-          .invokeMethod<String>('validate', {'source': source})
-          .timeout(_effectiveValidateTimeout);
+      final String? raw;
+      if (Platform.isWindows) {
+        raw = await WindowsPyHost.validate(source);
+      } else {
+        raw = await _channel
+            .invokeMethod<String>('validate', {'source': source})
+            .timeout(_effectiveValidateTimeout);
+      }
       return PyValidation.fromJson(
         Map<String, dynamic>.from(jsonDecode(raw ?? '{}') as Map),
       );
@@ -203,12 +227,17 @@ class PyBridge {
     await ensureReady();
     final action = request['action']?.toString() ?? '';
     try {
-      final raw = await _channel
-          .invokeMethod<String>('call', {
-            'path': path,
-            'request': jsonEncode(request),
-          })
-          .timeout(const Duration(seconds: 70));
+      final String? raw;
+      if (Platform.isWindows) {
+        raw = await WindowsPyHost.call(path, request);
+      } else {
+        raw = await _channel
+            .invokeMethod<String>('call', {
+              'path': path,
+              'request': jsonEncode(request),
+            })
+            .timeout(const Duration(seconds: 70));
+      }
       final decoded = Map<String, dynamic>.from(jsonDecode(raw ?? '{}') as Map);
       if (decoded['ok'] != true) {
         throw AppFailure(
@@ -234,13 +263,21 @@ class PyBridge {
 
   static Future<void> dispose(String path) async {
     try {
-      await _channel.invokeMethod<String>('dispose', {'path': path});
+      if (Platform.isWindows) {
+        await WindowsPyHost.dispose(path);
+      } else {
+        await _channel.invokeMethod<String>('dispose', {'path': path});
+      }
     } catch (_) {}
   }
 
   static Future<void> disposeAll() async {
     try {
-      await _channel.invokeMethod<String>('disposeAll');
+      if (Platform.isWindows) {
+        await WindowsPyHost.disposeAll();
+      } else {
+        await _channel.invokeMethod<String>('disposeAll');
+      }
     } catch (_) {}
   }
 }
