@@ -24,6 +24,7 @@ import 'tvbox_config.dart';
 import 'playback_preferences.dart';
 import 'download_preferences.dart';
 import 'catalog_sort.dart';
+import 'dsplayer_sync.dart';
 import 'follow_state.dart';
 import 'hongguo_series.dart';
 import 'xigua/watch_stats.dart';
@@ -1191,6 +1192,139 @@ class LocalStore extends ChangeNotifier {
   String _encodeFollowStates(Map<String, FollowState> states) => jsonEncode({
     for (final entry in states.entries) entry.key: entry.value.toJson(),
   });
+
+  // ---- ds_player 收藏兼容层（2026-12-15）------------------------------------
+  // 与 ds_player 的 favorites.json 双向通用：导出用 ds 结构写出；导入按
+  // 「站点名/蜘蛛名」把 local_py_红果 等 key 映射到本 App 的站点 id，
+  // 匹配不到时用内置红果源兜底，保证收藏至少可见、可点开。
+
+  /// 把本 App 的站点 id 映射成 ds_player 的 site.key。
+  /// `py:<slug>` -> `local_py_<站点名>`；内置红果 -> `local_py_红果`。
+  String _dsKeyForSource(String source) {
+    final site = SourceSite.byId(source);
+    final name = site.name.trim();
+    if (source == SourceSite.hongguo.id ||
+        source == SourceSite.hongguoNew.id) {
+      return 'local_py_红果';
+    }
+    if (name.isEmpty) return 'local_py_$source';
+    return 'local_py_$name';
+  }
+
+  /// ds_player 的 site.key 映射回本 App 的站点 id。
+  /// 优先按站点显示名/蜘蛛名匹配，其次识别红果内置源，最后保留原值。
+  String _sourceForDsKey(String dsKey) {
+    final dsName = DsSiteKeyMap.dsName(dsKey);
+    if (dsName.isEmpty) return SourceSite.hongguo.id;
+    // 1) 精确命中内置源 id / 名称
+    for (final site in SourceSite.values) {
+      if (DsSiteKeyMap.matches(site.id, dsKey) ||
+          DsSiteKeyMap.matches(site.name, dsName)) {
+        return site.id;
+      }
+    }
+    // 2) 命中导入站的显示名（蜘蛛名）
+    for (final record in _importedSiteRecords) {
+      if (record.enabled &&
+          DsSiteKeyMap.matches(record.name, dsName)) {
+        return record.id;
+      }
+    }
+    // 3) 自定义源
+    for (final site in _customSources) {
+      if (DsSiteKeyMap.matches(site.name, dsName)) return site.id;
+    }
+    // 4) 兜底：红果系站名归到内置红果，其余保留可识别前缀
+    if (dsName.contains('红果') || dsName.contains('短剧')) {
+      return SourceSite.hongguo.id;
+    }
+    return dsKey;
+  }
+
+  /// 从 vodRemarks（如「全111集」「更新至575话」）解析总集数。
+  int _episodesFromRemarks(String remarks) {
+    final match = RegExp(r'(\d+)').firstMatch(remarks);
+    if (match == null) return 0;
+    return int.tryParse(match.group(1) ?? '') ?? 0;
+  }
+
+  /// 导出当前追剧为 ds_player favorites.json 快照字符串。
+  String exportDsFavoriteJson() {
+    final favs = <String, DsFav>{};
+    for (final drama in _favorites.values) {
+      if (!allowsSource(drama.source)) continue;
+      final state = _followStates[drama.id];
+      final remarks = drama.description;
+      final total = drama.episodes > 0
+          ? drama.episodes
+          : _episodesFromRemarks(remarks);
+      final watched = state?.readEpisodes ?? 0;
+      favs['${_dsKeyForSource(drama.source)}:${drama.sourceId.isNotEmpty ? drama.sourceId : drama.id}'] =
+          DsFav(
+        siteKey: _dsKeyForSource(drama.source),
+        vodId: drama.sourceId.isNotEmpty ? drama.sourceId : drama.id,
+        vodName: drama.title,
+        vodPic: drama.cover,
+        vodRemarks: remarks,
+        time: watched,
+        playable: total,
+        watched: watched,
+      );
+    }
+    return DsSnapshot(
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      favorites: favs,
+    ).toJsonString();
+  }
+
+  /// 导入一份 ds_player 快照，把其中的收藏合并进本 App。
+  /// 返回实际新增/更新的条数。不会删除本地已有收藏（并集语义）。
+  Future<int> importDsSnapshot(DsSnapshot snapshot) async {
+    final epoch = _epoch;
+    var changed = 0;
+    await _queue(() async {
+      if (epoch != _epoch) return;
+      final entries = Map<String, Drama>.of(_favorites);
+      final states = Map<String, FollowState>.of(_followStates);
+      for (final fav in snapshot.favorites.values) {
+        final source = _sourceForDsKey(fav.siteKey);
+        if (!allowsSource(source)) continue;
+        final drama = Drama(
+          id: '$source:${fav.vodId}',
+          source: source,
+          sourceId: fav.vodId,
+          title: fav.vodName.isEmpty ? '未命名' : fav.vodName,
+          description: fav.vodRemarks,
+          cover: fav.vodPic,
+          episodes: fav.playable > 0
+              ? fav.playable
+              : _episodesFromRemarks(fav.vodRemarks),
+        );
+        final existing = entries[drama.id];
+        if (existing != null) {
+          entries[drama.id] = existing.merge(drama);
+        } else {
+          entries[drama.id] = drama;
+          changed++;
+        }
+        final base = states[drama.id] ?? FollowState.initial(drama, _history[drama.id]);
+        states[drama.id] = base.copyWith(
+          knownEpisodes: drama.episodes > 0 ? drama.episodes : base.knownEpisodes,
+          readEpisodes: fav.watched > 0 ? fav.watched : base.readEpisodes,
+        );
+      }
+      if (entries.isEmpty && states.isEmpty) return;
+      await _commit({
+        _key('favorites'): jsonEncode(
+          entries.values.map((entry) => entry.toJson()).toList(),
+        ),
+        _key('followStates'): _encodeFollowStates(states),
+      });
+      _loadLibrary();
+      _notify();
+    });
+    return changed;
+  }
 
   Future<void> setFollowStatus(Drama drama, FollowStatus status) {
     final epoch = _epoch;
