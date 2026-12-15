@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 
 import 'app_layout.dart';
 import 'catalog_sort.dart';
 import 'core_bridge.dart';
 import 'drama_actions.dart';
+import 'dsplayer_sync.dart';
 import 'follow_state.dart';
 import 'ios_dialogs.dart';
 import 'local_store.dart';
@@ -41,12 +46,202 @@ class SavedLibrary extends StatefulWidget {
 class _SavedLibraryState extends State<SavedLibrary> {
   final _search = TextEditingController();
   String _filter = '';
+  bool _syncing = false;
 
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
   }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
+    );
+  }
+
+  /// 从本机选择 favorites.json 导入（ds_player 通用格式）。
+  Future<void> _importJson() async {
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (files.isEmpty) return;
+      final bytes = await files.first.readAsBytes();
+      final snapshot = DsSnapshot.parse(utf8.decode(bytes));
+      final added = await widget.store.importDsSnapshot(snapshot);
+      _toast('导入完成：新增 $added 部收藏');
+    } catch (error) {
+      _toast('导入失败：$error');
+    }
+  }
+
+  /// 导出当前追剧为 ds_player 通用 favorites.json。
+  Future<void> _exportJson() async {
+    try {
+      final json = widget.store.exportDsFavoriteJson();
+      final saved = await FilePicker.saveFile(
+        fileName: 'favorites.json',
+        bytes: Uint8List.fromList(utf8.encode(json)),
+        mimeType: 'application/json',
+      );
+      if (saved != null) _toast('已导出收藏到 $saved');
+    } catch (error) {
+      _toast('导出失败：$error');
+    }
+  }
+
+  /// 配置 WebDAV 并立即同步一次。
+  Future<void> _webdavSync() async {
+    final cfg = await DsWebDavConfig.load();
+    final urlCtrl = TextEditingController(text: cfg.url);
+    final userCtrl = TextEditingController(text: cfg.user);
+    final passCtrl = TextEditingController(text: cfg.password);
+    final pathCtrl = TextEditingController(text: cfg.path);
+    if (!mounted) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('WebDAV 收藏同步', style: TextStyle(fontSize: 14)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '填写与 ds_player 相同的地址和账号，两端即可共用同一份 favorites.json。',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: urlCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'WebDAV 地址',
+                  hintText: 'https://dav.example.com/remote.php/dav/files/user',
+                ),
+              ),
+              TextField(
+                controller: userCtrl,
+                decoration: const InputDecoration(labelText: '账号'),
+              ),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: '密码'),
+              ),
+              TextField(
+                controller: pathCtrl,
+                decoration: const InputDecoration(
+                  labelText: '远端路径',
+                  hintText: 'dsplayer/favorites.json',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('保存并同步'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true) {
+      urlCtrl.dispose();
+      userCtrl.dispose();
+      passCtrl.dispose();
+      pathCtrl.dispose();
+      return;
+    }
+    await DsWebDavConfig.save(
+      url: urlCtrl.text,
+      user: userCtrl.text,
+      password: passCtrl.text,
+      path: pathCtrl.text,
+    );
+    urlCtrl.dispose();
+    userCtrl.dispose();
+    passCtrl.dispose();
+    pathCtrl.dispose();
+    await _doSync();
+  }
+
+  Future<void> _doSync() async {
+    if (_syncing) return;
+    final cfg = await DsWebDavConfig.load();
+    if (!cfg.configured) {
+      _toast('请先在 WebDAV 同步里填写地址和账号');
+      return;
+    }
+    setState(() => _syncing = true);
+    final sync = DsWebDavSync(
+      url: cfg.url,
+      user: cfg.user,
+      password: cfg.password,
+      path: cfg.path,
+    );
+    try {
+      final local = DsSnapshot.parse(widget.store.exportDsFavoriteJson());
+      final result = await sync.sync(
+        local: local,
+        baseJson: cfg.baseJson,
+        onMerged: (merged) async {
+          await widget.store.importDsSnapshot(merged);
+          await DsWebDavConfig.saveBase(
+            jsonEncode({
+              'favorites': {
+                for (final e in merged.favorites.entries) e.key: e.value.toJson(),
+              },
+              'histories': merged.histories,
+            }),
+          );
+        },
+      );
+      _toast(result.toString());
+    } catch (error) {
+      _toast('同步失败：$error');
+    } finally {
+      sync.close();
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  /// 追剧页操作区：导入 / 导出 / WebDAV 同步。
+  Widget _syncActions() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    child: Wrap(
+      spacing: 8,
+      children: [
+        OutlinedButton.icon(
+          key: const ValueKey('ds-import'),
+          onPressed: _importJson,
+          icon: const Icon(Icons.file_upload_outlined, size: 18),
+          label: const Text('导入收藏'),
+        ),
+        OutlinedButton.icon(
+          key: const ValueKey('ds-export'),
+          onPressed: _exportJson,
+          icon: const Icon(Icons.file_download_outlined, size: 18),
+          label: const Text('导出收藏'),
+        ),
+        OutlinedButton.icon(
+          key: const ValueKey('ds-webdav'),
+          onPressed: _syncing ? null : _webdavSync,
+          icon: Icon(
+            _syncing ? Icons.sync_problem : Icons.cloud_sync_outlined,
+            size: 18,
+          ),
+          label: Text(_syncing ? '同步中…' : 'WebDAV 同步'),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _clearHistory() async {
     final epoch = widget.store.profileEpoch;
@@ -203,6 +398,8 @@ class _SavedLibraryState extends State<SavedLibrary> {
               ],
             ),
           ),
+        // ds_player 收藏通用：导入/导出 favorites.json + WebDAV 三路同步。
+        if (!widget.history) _syncActions(),
         if (resume != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
