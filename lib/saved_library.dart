@@ -265,12 +265,33 @@ class _SavedLibraryState extends State<SavedLibrary> {
     onContinue: () => widget.onContinue(drama),
   );
 
+  /// 追剧卡片角标：ds_player 风格的三段式信息。
+  /// 看到 N 集（已播进度）· 更新至 N 集（可播总数）· 新 N 集（增量）。
+  /// 缺任一段就只显示能确定的段，绝不编造数字。
+  String? _followBadge(FollowState? state, WatchEntry? watched) {
+    final read = state?.readEpisodes ?? watched?.episode;
+    final known = state?.knownEpisodes;
+    final parts = <String>[];
+    if (read != null && read > 0) parts.add('看到 $read 集');
+    if (known != null && known > 0) {
+      parts.add('更新至 $known 集');
+      if (read != null && known > read) parts.add('新 ${known - read} 集');
+    }
+    if (parts.isNotEmpty) return parts.join(' · ');
+    if (state != null) {
+      return '${state.label}${state.hasUpdates ? ' · ${state.updateLabel}' : ''}';
+    }
+    return null;
+  }
+
   Widget _tile(Drama drama, {FocusNode? focusNode, VoidCallback? onFocus}) {
     final watched = widget.store.watched(drama.id);
     final state = widget.store.following(drama.id);
-    final badge = state == null
-        ? null
-        : '${state.label}${state.hasUpdates ? ' · ${state.updateLabel}' : ''}';
+    // ds_player 风格角标：看到 N 集 / 更新至 N 集 / 新 N 集。
+    // 与 ds_player favorites.json 的 followInfo{watched,playable} 对齐：
+    // readEpisodes=看到，knownEpisodes=更新至，两者之差=新集。
+    // 没有追剧状态时退回观看记录的「看到 N 集」，都不存在则沿用原状态标签。
+    final badge = _followBadge(state, watched);
     final tile = DramaTile(
       key: ValueKey('saved-${drama.id}'),
       drama: drama,
