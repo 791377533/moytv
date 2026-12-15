@@ -125,6 +125,14 @@ jobs:
         run: |
           Get-ChildItem -Path dist/windows | Format-Table Name, Length -AutoSize
           Get-Content dist/windows/SHA256SUMS.txt
+          Write-Host "=== Python 运行时检查 ==="
+          $py = 'build/windows/x64/runner/Release/python'
+          if (Test-Path "$py/python.exe") {
+            Write-Host "python.exe EXISTS, size=$((Get-Item "$py/python.exe").Length)"
+            Get-ChildItem -Path $py -File | Select-Object -First 8 Name, Length | Format-Table -AutoSize
+          } else {
+            Write-Host "python.exe MISSING - Python bridge 不可用"
+          }
 
       - name: 上传 Windows 安装包
         uses: actions/upload-artifact@v4
@@ -140,8 +148,8 @@ jobs:
       # 不发布到 Release（用户 2026-12-15 令）：产物只作为本次运行的
       # Actions artifact 保留，需要时从 artifact 下载，不对外公开分发。
 
-      - name: 上传失败日志（便于排查）
-        if: failure()
+      - name: 上传构建日志（含 Python 运行时准备输出，便于排查）
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-build-logs-${{ github.run_number }}
