@@ -1919,7 +1919,11 @@ class _HomeScreenState extends State<HomeScreen>
   void _onRailSelected(int index) {
     switch (index) {
       case 0:
-        _setZone(HomeZone.library);
+        // “我的/网盘/小程序/演员库/游戏区”都是片库区内的请求态，_zone 仍是
+        // library。若直接 _setZone(library) 会因同区提前返回、不清请求态，
+        // 导致从“我的”点片库没反应（必须先点直播再点片库）。统一走底部
+        // Tab 的同一口径：先把所有请求态清掉，再 _setZone。
+        _onBottomTab(0);
       case 1:
         _setZone(HomeZone.live);
       default:
