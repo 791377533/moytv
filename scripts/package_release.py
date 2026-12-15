@@ -16,7 +16,7 @@ parser.add_argument('--abi', action='append', choices=['arm64-v8a', 'armeabi-v7a
 add_variant_argument(parser)
 options = parser.parse_args()
 variant = BuildVariant(options.all_sources)
-match = re.search(r'^version:\s*([\w.+-]+)\s*$', (root / 'pubspec.yaml').read_text(), re.MULTILINE)
+match = re.search(r'^version:\s*([\w.+-]+)\s*$', (root / 'pubspec.yaml').read_text(encoding='utf-8'), re.MULTILINE)
 if not match:
     raise SystemExit('pubspec.yaml 缺少合法版本号。')
 version = match.group(1)
@@ -36,7 +36,7 @@ if options.platform == 'android':
                         ['libmoyi_core.so', 'libflutter.so', 'libapp.so', 'libmpv.so', 'libffmpegkit.so']]
             missing = set(required) - names
             if missing:
-                raise SystemExit('APK 缺少原生库：' + ', '.join(sorted(missing)))
+                raise SystemExit('APK 缺少原生库：' + str(sorted(missing)))
         target = output / f'{variant.slug}-{version}-v7a-v8a.apk'
         shutil.copy2(fat, target)
         artifacts.append(target)
@@ -54,7 +54,7 @@ if options.platform == 'android':
                         ['libmoyi_core.so', 'libflutter.so', 'libapp.so', 'libmpv.so', 'libffmpegkit.so']]
             missing = set(required) - names
             if missing:
-                raise SystemExit('APK 缺少原生库：' + ', '.join(sorted(missing)))
+                raise SystemExit('APK 缺少原生库：' + str(sorted(missing)))
         target = output / f'{variant.slug}-{version}-{abi}.apk'
         shutil.copy2(source, target)
         artifacts.append(target)
