@@ -180,15 +180,8 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: 发布到 Release（每次构建都更新固定 tag）
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-latest
-          name: APK 构建产物（每次构建覆盖更新）
-          files: |
-            dist/android/*.apk
-            dist/android/SHA256SUMS.txt
-          generate_release_notes: false
+      # 不发布到 Release（用户 2026-12-15 令）：产物只作为本次运行的
+      # Actions artifact 保留，需要时从 artifact 下载，不对外公开分发。
 
   ios:
     # 未签名 IPA：没有开发者账号/签名证书时装不到真 iPhone，只能用于检查
