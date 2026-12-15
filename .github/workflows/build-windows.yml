@@ -1,0 +1,136 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "构建版本（moyi = 魔蚁box 全站源，duanjushijie = 短剧视界 仅红果）"
+        type: choice
+        options: [moyi, duanjushijie]
+        default: moyi
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}-${{ github.event.inputs.variant || 'moyi' }}
+  cancel-in-progress: true
+
+env:
+  VARIANT: ${{ github.event.inputs.variant || 'moyi' }}
+  FLUTTER_VERSION: "3.50.0"
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 从分片拼回 drpy-node 内置小程序（59MB 大文件走不了接口上传）
+        run: |
+          $parts = Get-ChildItem -Path 'drpy_chunks' -Filter 'com.leospring.drpy_node.zip.part-*' | Sort-Object Name
+          if (-not $parts) { throw '缺少 drpy_chunks 分片' }
+          $dest = 'assets/miniapps/builtin/com.leospring.drpy_node.zip'
+          New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+          $out = [System.IO.File]::Create($dest)
+          foreach ($part in $parts) {
+            $stream = [System.IO.File]::OpenRead($part.FullName)
+            $stream.CopyTo($out)
+            $stream.Dispose()
+          }
+          $out.Dispose()
+          $hash = (Get-FileHash -Algorithm MD5 -Path $dest).Hash.ToLowerInvariant()
+          Write-Host "drpy-node.zip MD5=$hash"
+          if ($hash -ne '6c47c482170f07d9911ff7257405e8f6') { throw 'drpy-node.zip 校验失败' }
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: native/go.mod
+          cache: true
+          cache-dependency-path: native/go.sum
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 准备 MinGW-w64 与 Inno Setup 6
+        run: |
+          $found = $false
+          foreach ($dir in @('C:\msys64\mingw64\bin', 'C:\tools\mingw64\bin')) {
+            if (Test-Path (Join-Path $dir 'gcc.exe')) {
+              Add-Content -Path $env:GITHUB_PATH -Value $dir
+              $found = $true
+              break
+            }
+          }
+          if (-not $found) {
+            choco install mingw -y --no-progress
+            Add-Content -Path $env:GITHUB_PATH -Value 'C:\tools\mingw64\bin'
+          }
+          $issc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $issc) { choco install innosetup -y --no-progress }
+          Write-Host '构建工具就绪'
+
+      - name: 启用 Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: 构建 Go 内核 + Windows 安装包
+        env:
+          GOPROXY: https://proxy.golang.org,direct
+          GOSUMDB: sum.golang.org
+          CGO_ENABLED: "1"
+        run: |
+          $buildArgs = @()
+          if ($env:VARIANT -eq 'moyi') { $buildArgs += '--all-sources' }
+          Write-Host "构建参数：$buildArgs"
+          python scripts/build_windows.py @buildArgs
+
+      - name: 列出产物
+        run: |
+          Get-ChildItem -Path dist/windows | Format-Table Name, Length -AutoSize
+          Get-Content dist/windows/SHA256SUMS.txt
+
+      - name: 上传 Windows 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ env.VARIANT }}-${{ github.run_number }}
+          path: |
+            dist/windows/*.exe
+            dist/windows/*.zip
+            dist/windows/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 发布到 Release（每次构建覆盖更新固定 tag）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-windows-latest
+          name: Windows 构建产物（每次构建覆盖更新）
+          files: |
+            dist/windows/*.exe
+            dist/windows/*.zip
+            dist/windows/SHA256SUMS.txt
+          generate_release_notes: false
