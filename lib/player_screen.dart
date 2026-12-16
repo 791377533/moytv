@@ -55,6 +55,7 @@ import 'tvbox_video_pane.dart';
 import 'tvbox_player_bridge.dart';
 import 'player_interactions.dart';
 import 'player_menu.dart';
+import 'skip_segment_store.dart';
 import 'television_controls.dart';
 import 'tmdb/tmdb_config.dart';
 import 'tmdb/tmdb_metadata.dart';
@@ -189,6 +190,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   TmdbMetadata? _tmdb;
   bool _autoAdvance = true;
   bool _adBlock = true;
+  // 片头片尾跳过（用户 2026-12-16 令）：每集只自动跳过一次，切集时复位。
+  late final SkipSegmentStore _skipStore;
+  SkipSegment _skipSegment = const SkipSegment();
+  String _skipAppliedFor = '';
+  bool _introApplied = false;
+  bool _outroApplied = false;
   bool? _systemFullscreen;
   Orientation? _lastOrientation;
   bool _closed = false;
@@ -425,6 +432,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _tvboxHandle.speed = preferences.speed;
     _ijkHandle.speed = preferences.speed;
     _core = PlayerCoreStorage.read(widget.store.preferences);
+    _skipStore = SkipSegmentStore(widget.store.preferences);
+    _skipSegment = _skipStore.read(widget.detail.drama.id);
     _requestedQuality = preferences.quality;
     _autoAdvance = true;
     _danmakuEnabled = preferences.danmaku;
@@ -543,6 +552,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _player.stream.position.listen((position) {
         if (!_closed && _openedIndex == _index && position > Duration.zero) {
           _resumePosition = position.inMilliseconds / 1000;
+          _applySkipSegments(position);
         }
         _syncDanmaku();
         _syncPreload();
@@ -1427,6 +1437,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     _sniffEmbedded = false;
+    // 切集：重新读取本剧的片头片尾点，并复位「本集已跳过」标志。
+    if (_skipAppliedFor != widget.detail.drama.id) {
+      _skipSegment = _skipStore.read(widget.detail.drama.id);
+      _skipAppliedFor = widget.detail.drama.id;
+    }
+    if (_openedIndex != index || !_introApplied) {
+      _introApplied = false;
+      _outroApplied = false;
+    }
     final baseEpisode = widget.detail.episodes[index];
     if (!_audioMode && _isAudioEpisode(baseEpisode)) {
       _audioMode = true;
@@ -1896,6 +1915,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _openCoreDialog() async {
+    // 桌面端（Windows/macOS/Linux）只有 media_kit(MPV) 一套内核，EXO/IJK
+    // 都是 Android 原生实现。对话框里其余项禁用、点了等于没变化，用户会觉得
+    // 徽章「点了没反应」。这里在桌面端给出明确提示，让每次点击都有反馈。
+    if (!Platform.isAndroid && !_closed) {
+      _notice('当前内核：MPV。桌面版仅支持 MPV 一套播放内核');
+    }
     final next = await showPlayerCoreDialog(
       context,
       _effectiveCore,
@@ -2780,6 +2805,61 @@ class _PlayerScreenState extends State<PlayerScreen>
     _scheduleSystemUi();
   }
 
+  /// 片头片尾自动跳过：片头在 1s~intro 之间 seek 到 intro；
+  /// 片尾到达设定位置后自动进下一集。每集各执行一次，切集复位。
+  void _applySkipSegments(Duration position) {
+    if (_closed || !_playIntent || _loading || _error != null) return;
+    final seconds = position.inMilliseconds / 1000;
+    final total = _player.state.duration.inMilliseconds / 1000;
+    // 片头：只在前段且未跳过时执行一次。
+    if (!_introApplied &&
+        _skipSegment.hasIntro &&
+        seconds >= 0.5 &&
+        seconds < _skipSegment.intro - 0.3) {
+      _introApplied = true;
+      final target = Duration(milliseconds: (_skipSegment.intro * 1000).toInt());
+      unawaited(_player.seek(target));
+      return;
+    }
+    // 片尾：到达设定位置（距结尾至少留 1 秒防止误触）后跳下一集。
+    if (!_outroApplied &&
+        _skipSegment.hasOutro &&
+        total > 0 &&
+        seconds >= _skipSegment.outro &&
+        seconds < total - 0.5 &&
+        _index + 1 < widget.detail.episodes.length &&
+        _autoAdvance) {
+      _outroApplied = true;
+      _audioMode
+          ? _playAudio(_index + 1)
+          : _play(_index + 1, showControlsOnReady: false);
+    }
+  }
+
+  /// 用当前播放位置设置/更新片头点：再次点击即覆盖。
+  Future<void> _setIntroFromCurrent() async {
+    final at = _currentPosition;
+    if (at <= 0) {
+      _notice('请先播放视频，再定位到片头结束处点击');
+      return;
+    }
+    await _skipStore.setIntro(widget.detail.drama.id, at);
+    setState(() => _skipSegment = _skipStore.read(widget.detail.drama.id));
+    _notice('片头跳过点已设为 ${at.toStringAsFixed(0)} 秒（再点可更新）');
+  }
+
+  /// 用当前播放位置设置/更新片尾点（该位置开始即跳下一集）。
+  Future<void> _setOutroFromCurrent() async {
+    final at = _currentPosition;
+    if (at <= 0) {
+      _notice('请先播放视频，再定位到片尾开始处点击');
+      return;
+    }
+    await _skipStore.setOutro(widget.detail.drama.id, at);
+    setState(() => _skipSegment = _skipStore.read(widget.detail.drama.id));
+    _notice('片尾跳过点已设为 ${at.toStringAsFixed(0)} 秒（再点可更新）');
+  }
+
   void _toggleEpisodePanel() {
     if (_closed || _showFullscreen || _mobile) return;
     _interactions.cancel();
@@ -3476,11 +3556,10 @@ class _PlayerScreenState extends State<PlayerScreen>
             danmakuEnabled: _danmakuEnabled,
             danmakuStatus: _danmaku.status,
             onEpisodes: () async {
-              if (!_mobile && !_showFullscreen) {
-                _toggleEpisodePanel();
-              } else {
-                await _openPanel(PlayerMenuSection.episodes);
-              }
+              // 桌面非宽屏时侧栏选集面板不会出现（panelSide 要求 wide），
+              // 只 flip 布尔量等于没反应。统一改为弹窗选集，任何窗口宽度
+              // 都能打开；宽屏侧栏仍随 _episodePanelVisible 正常显示。
+              await _openPanel(PlayerMenuSection.episodes);
             },
             onSpeed: () => _openPanel(PlayerMenuSection.speed),
             onQuality: () => _openPanel(PlayerMenuSection.quality),
@@ -4356,15 +4435,75 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  Widget _skipSegmentButtons() {
+    final colors = Theme.of(context).colorScheme;
+    final introSet = _skipSegment.hasIntro;
+    final outroSet = _skipSegment.hasOutro;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('skip-intro-btn'),
+              icon: Icon(introSet ? Icons.skip_next : Icons.skip_next_outlined,
+                  size: 16),
+              label: Text(
+                introSet
+                    ? '片头 ${_skipSegment.intro.toStringAsFixed(0)}s · 点此更新'
+                    : '设片头(当前位置)',
+                overflow: TextOverflow.ellipsis,
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: introSet ? colors.primary : null,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(0, 34),
+              ),
+              onPressed: _setIntroFromCurrent,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('skip-outro-btn'),
+              icon: Icon(outroSet ? Icons.fast_forward : Icons.fast_forward_outlined,
+                  size: 16),
+              label: Text(
+                outroSet
+                    ? '片尾 ${_skipSegment.outro.toStringAsFixed(0)}s · 点此更新'
+                    : '设片尾(当前位置)',
+                overflow: TextOverflow.ellipsis,
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: outroSet ? colors.primary : null,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(0, 34),
+              ),
+              onPressed: _setOutroFromCurrent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _episodePanel({bool compact = false, VoidCallback? onClose}) {
     final panel = ColoredBox(
       color: Theme.of(context).colorScheme.surface,
-      child: PlayerEpisodeGrid(
-        episodes: widget.detail.episodes,
-        currentIndex: _index,
-        compact: compact,
-        title: compact ? '剧集' : '选集',
-        onSelected: (index) => _play(index, showControlsOnReady: false),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _skipSegmentButtons(),
+          Expanded(
+            child: PlayerEpisodeGrid(
+              episodes: widget.detail.episodes,
+              currentIndex: _index,
+              compact: compact,
+              title: compact ? '剧集' : '选集',
+              onSelected: (index) => _play(index, showControlsOnReady: false),
+            ),
+          ),
+        ],
       ),
     );
     if (compact || onClose == null) return panel;
