@@ -1122,6 +1122,10 @@ class _DetailScreenState extends State<DetailScreen> {
                                           _folderErrorBanner(),
                                         _seriesSelector(drama),
                                         _lineSelector(),
+                                        // 播放线路（vod_play_from 多线路）选择器：窄屏滚动分支
+                                        // 早已有此控件，宽屏分支漏放，导致宽屏下多线路
+                                        // 集数混成一条、看不到线路切换。这里补齐。
+                                        _playFlagSelector(),
                                         Expanded(
                                           child: EpisodeBrowser(
                                             episodes: episodes,
