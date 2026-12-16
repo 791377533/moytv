@@ -140,12 +140,16 @@ class PluginManager {
     return plugins;
   }
 
+  /// 用户 2026-12-16 令：内置源全部去掉，只保留自己导入的 py 源。
+  /// 置 false 即彻底不注册任何内置 jar / py 插件（红果、内置影视/成人小站）。
+  static const bool registerBuiltinSources = false;
+
   /// 首次启动（及每次启动）：装好全部未被用户卸载的内置插件。
   /// 空壳版不自动装（无捆绑插件可装），直接返回。
   static Future<void> ensureBuiltinPlugins(
     SharedPreferences preferences,
   ) async {
-    if (emptyShellBuild) return;
+    if (!registerBuiltinSources || emptyShellBuild) return;
     final uninstalled = _uninstalledFrom(preferences);
     if (!uninstalled.contains(jarPluginId)) {
       await JarImport.registerBuiltinZakatv();
