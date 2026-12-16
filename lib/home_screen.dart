@@ -651,10 +651,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   String _sourcePickerSectionName() => '片库';
 
-  Future<void> _pickSource({
-    bool editMode = false,
-    int initialZoneIndex = 0,
-  }) async {
+  Future<void> _pickSource({bool editMode = false}) async {
     final picked = await showSitePickerDialog(
       context,
       sectionName: _sourcePickerSectionName(),
@@ -670,13 +667,14 @@ class _HomeScreenState extends State<HomeScreen>
         );
         if (imported && mounted) {
           setState(() {});
-          // 导入成功自动进导入区：重开弹窗并切到导入区。
-          unawaited(_pickSource(initialZoneIndex: 1));
+          // 导入成功重开弹窗，所有源（含新导入）平铺在一个列表里。
+          unawaited(_pickSource());
         }
       },
       repository: widget.repository,
-      enableZoneFlip: true,
-      initialZoneIndex: initialZoneIndex,
+      // 用户 2026-12-16 令：去掉「内置区/导入区」分区标识，
+      // 添加的源直接平铺显示。关闭翻页分区，所有分组用单列表渲染。
+      enableZoneFlip: false,
     );
     if (picked == null || !mounted) return;
     _applySourcePick(picked);
