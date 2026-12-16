@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -47,6 +48,19 @@ class _SavedLibraryState extends State<SavedLibrary> {
   final _search = TextEditingController();
   String _filter = '';
   bool _syncing = false;
+  bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 用户 2026-12-16 令：打开收藏时自动更新最新剧集。延后一帧，
+    // 避免 build 期间改 store / 阻塞首屏；失败的单部静默保留旧集数。
+    if (!widget.history) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_refreshFavorites(quiet: true));
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -239,6 +253,13 @@ class _SavedLibraryState extends State<SavedLibrary> {
           ),
           label: Text(_syncing ? '同步中…' : 'WebDAV 同步'),
         ),
+        // 用户 2026-12-16 令：手动更新全部收藏的最新剧集。
+        OutlinedButton.icon(
+          key: const ValueKey('ds-refresh'),
+          onPressed: _refreshing ? null : () => unawaited(_refreshFavorites()),
+          icon: const Icon(Icons.update_rounded, size: 18),
+          label: Text(_refreshing ? '更新中…' : '更新'),
+        ),
       ],
     ),
   );
@@ -257,6 +278,48 @@ class _SavedLibraryState extends State<SavedLibrary> {
     }
   }
 
+  /// 逐部拉取收藏详情，用最新集数刷新追剧状态（knownEpisodes）。
+  /// 详情里 episodes 是最新可播总数；只把「确实变多」的剧写回，
+  /// 失败的保留旧数据。quiet=true 时用于打开自动更新，不弹成功提示。
+  Future<void> _refreshFavorites({bool quiet = false}) async {
+    if (_refreshing || widget.history || !mounted) return;
+    final epoch = widget.store.profileEpoch;
+    final favorites = widget.store.favorites.toList();
+    if (favorites.isEmpty) return;
+    setState(() => _refreshing = true);
+    var updated = 0;
+    try {
+      for (final drama in favorites) {
+        if (!mounted || epoch != widget.store.profileEpoch) break;
+        try {
+          final detail = await widget.repository.detail(drama);
+          final count = detail.episodes.length;
+          if (count <= drama.episodes) continue;
+          final fresh = drama.merge(
+            Drama(
+              id: drama.id,
+              source: drama.source,
+              title: '',
+              episodes: count,
+            ),
+          );
+          await saveUserChange(
+            context,
+            () => widget.store.refreshDramas([fresh]),
+          );
+          updated++;
+        } catch (_) {
+          // 单部拉取失败不影响其它剧，保留旧集数。
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+    if (!quiet && mounted) {
+      _toast(updated > 0 ? '已更新 $updated 部剧的最新剧集' : '暂无更新');
+    }
+  }
+
   void _actions(Drama drama) => showDramaActions(
     context,
     drama: drama,
@@ -265,33 +328,93 @@ class _SavedLibraryState extends State<SavedLibrary> {
     onContinue: () => widget.onContinue(drama),
   );
 
-  /// 追剧卡片角标：ds_player 风格的三段式信息。
-  /// 看到 N 集（已播进度）· 更新至 N 集（可播总数）· 新 N 集（增量）。
-  /// 缺任一段就只显示能确定的段，绝不编造数字。
-  String? _followBadge(FollowState? state, WatchEntry? watched) {
-    final read = state?.readEpisodes ?? watched?.episode;
+  /// 追剧卡片三段角标（用户 2026-12-16 令）：
+  /// 看到 N 集 → 右下角；更新至 N 集 → 另起一排、在看到上面；
+  /// 新 N 集 → 右上角。缺任一段就只显示能确定的段，绝不编造数字。
+  ///
+  /// 「看到」优先取真实观看记录 [watched.episode]，收藏状态 readEpisodes
+  /// 只作兜底——历史导入的 readEpisodes 常与实际播放进度不一致，用户反馈
+  ///「实际看到 N 集跟收藏里的不一致」即源于此，统一以实际进度为准。
+  ({String? seen, String? known, String? fresh}) _followBadgeParts(
+    FollowState? state,
+    WatchEntry? watched,
+  ) {
+    final read = (watched != null && watched.episode > 0)
+        ? watched.episode
+        : state?.readEpisodes;
     final known = state?.knownEpisodes;
-    final parts = <String>[];
-    if (read != null && read > 0) parts.add('看到 $read 集');
-    if (known != null && known > 0) {
-      parts.add('更新至 $known 集');
-      if (read != null && known > read) parts.add('新 ${known - read} 集');
+    final seen = read != null && read > 0 ? '看到 $read 集' : null;
+    final knownText = known != null && known > 0 ? '更新至 $known 集' : null;
+    final fresh =
+        known != null && read != null && known > read
+            ? '新 ${known - read} 集'
+            : null;
+    if (seen == null && knownText == null && fresh == null && state != null) {
+      return (
+        seen: '${state.label}${state.hasUpdates ? ' · ${state.updateLabel}' : ''}',
+        known: null,
+        fresh: null,
+      );
     }
-    if (parts.isNotEmpty) return parts.join(' · ');
-    if (state != null) {
-      return '${state.label}${state.hasUpdates ? ' · ${state.updateLabel}' : ''}';
+    return (seen: seen, known: knownText, fresh: fresh);
+  }
+
+  Widget _badgeChip(String text, {Color? color, double fontSize = 10}) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: color ?? Colors.black.withValues(alpha: .72),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: Colors.white, fontSize: fontSize),
+        ),
+      );
+
+  /// 新集数：与 [_followBadgeParts] 同一口径（实际观看进度优先）。
+  int _newCount(FollowState? state, WatchEntry? watched) {
+    final read = (watched != null && watched.episode > 0)
+        ? watched.episode
+        : state?.readEpisodes;
+    final known = state?.knownEpisodes ?? 0;
+    return read != null && known > read ? known - read : 0;
+  }
+
+  Widget _followBadges(FollowState? state, WatchEntry? watched) {
+    final parts = _followBadgeParts(state, watched);
+    if (parts.seen == null && parts.known == null && parts.fresh == null) {
+      return const SizedBox.shrink();
     }
-    return null;
+    final theme = Theme.of(context);
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          if (parts.fresh != null)
+            Positioned(
+              top: 6,
+              // 躲开右上角的「更多」按钮（约 40 宽）。
+              right: 46,
+              child: _badgeChip(
+                parts.fresh!,
+                color: theme.colorScheme.error.withValues(alpha: .92),
+              ),
+            ),
+          if (parts.known != null)
+            Positioned(right: 6, bottom: 34, child: _badgeChip(parts.known!)),
+          if (parts.seen != null)
+            Positioned(right: 6, bottom: 6, child: _badgeChip(parts.seen!)),
+        ],
+      ),
+    );
   }
 
   Widget _tile(Drama drama, {FocusNode? focusNode, VoidCallback? onFocus}) {
     final watched = widget.store.watched(drama.id);
     final state = widget.store.following(drama.id);
-    // ds_player 风格角标：看到 N 集 / 更新至 N 集 / 新 N 集。
-    // 与 ds_player favorites.json 的 followInfo{watched,playable} 对齐：
-    // readEpisodes=看到，knownEpisodes=更新至，两者之差=新集。
-    // 没有追剧状态时退回观看记录的「看到 N 集」，都不存在则沿用原状态标签。
-    final badge = _followBadge(state, watched);
+    final followBadges = _followBadges(state, watched);
     final tile = DramaTile(
       key: ValueKey('saved-${drama.id}'),
       drama: drama,
@@ -304,7 +427,7 @@ class _SavedLibraryState extends State<SavedLibrary> {
         drama: drama,
         onPressed: () => _actions(drama),
       ),
-      badge: badge,
+      followBadges: followBadges,
       subtitle: watched == null
           ? SourceSite.byId(drama.source).name
           : '第 ${watched.episode} 集 · ${formatPosition(watched.position)}',
@@ -338,9 +461,24 @@ class _SavedLibraryState extends State<SavedLibrary> {
         return widget.history ||
             _filter.isEmpty ||
             (_filter == 'updates'
-                ? state?.hasUpdates == true
+                ? state?.hasUpdates == true ||
+                    _newCount(state, widget.store.watched(drama.id)) > 0
                 : state?.status.name == _filter);
       }).toList();
+      // 用户 2026-12-16 令：有更新的排最上面，按新集数最大降序。
+      if (!widget.history) {
+        items.sort((a, b) {
+          final na = _newCount(
+            widget.store.following(a.id),
+            widget.store.watched(a.id),
+          );
+          final nb = _newCount(
+            widget.store.following(b.id),
+            widget.store.watched(b.id),
+          );
+          return nb.compareTo(na);
+        });
+      }
       final ids = items.map((drama) => drama.id).toSet();
       final resume = history
           .where(
