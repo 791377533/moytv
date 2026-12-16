@@ -435,6 +435,7 @@ class DramaTile extends StatelessWidget {
     this.onFocus,
     this.actions,
     this.badge,
+    this.followBadges,
     this.topBadge,
     this.tagText,
     this.selected,
@@ -449,6 +450,10 @@ class DramaTile extends StatelessWidget {
   final VoidCallback? onFocus;
   final Widget? actions;
   final String? badge;
+
+  /// 追剧角标插槽：由调用方在封面上自由摆位（新N集右上 /
+  /// 看到N集右下 / 更新至N集另起一排）。给出时覆盖普通 [badge] 条。
+  final Widget? followBadges;
   final String? topBadge;
   final String? tagText;
   final bool? selected;
@@ -538,6 +543,7 @@ class DramaTile extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (followBadges != null) followBadges!,
               if (actions != null && selected == null)
                 Positioned(top: 2, right: 2, child: actions!),
               if (selected != null)
