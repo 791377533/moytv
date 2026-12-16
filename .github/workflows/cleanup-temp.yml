@@ -1,0 +1,19 @@
+name: temp cleanup
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup-temp.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete temp release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete temp-export-20261216-final --yes --cleanup-tag || true
+          echo "release deleted"
