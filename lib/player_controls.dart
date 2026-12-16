@@ -54,6 +54,7 @@ class PlayerControls extends StatefulWidget {
     this.networkSpeed,
     this.core,
     this.onCoreTap,
+    this.onSkipSegment,
     this.showTopBarBackButton = true,
     this.onControlsVisibilityChanged,
   });
@@ -98,6 +99,10 @@ class PlayerControls extends StatefulWidget {
   final ValueListenable<String?>? networkSpeed;
   final PlayerCore? core;
   final VoidCallback? onCoreTap;
+
+  /// 片头片尾设置按钮（桌面/移动控制栏）。点开面板用当前播放位置设/更新
+  /// 片头跳过点与片尾跳下一集点。宿主不提供时按钮不显示。
+  final Future<void> Function()? onSkipSegment;
 
   /// 顶栏是否画返回箭头。宿主在同一角落另有常驻返回时传 false，
   /// 顶栏只留同尺寸占位，避免两个箭头重叠（两者行为相同）。
@@ -820,6 +825,30 @@ class _PlayerControlsState extends State<PlayerControls> {
           icon: Icons.grid_view_rounded,
           onPressed: widget.enabled ? () => _panel(widget.onEpisodes) : null,
         ),
+      // 片头片尾按钮紧挨选集（用户 2026-12-16 令）：点击弹出设置面板，
+      // 用当前播放位置设/更新片头跳过点与片尾跳下一集点。
+      if (showEpisodes && widget.onSkipSegment != null)
+        _toolText(
+          key: const ValueKey('player-skip-segment'),
+          tooltip: '片头片尾（用当前位置设置）',
+          label: '片头片尾',
+          onPressed: widget.enabled
+              ? () => _panel(widget.onSkipSegment!)
+              : null,
+          width: 60,
+        ),
+      // 播放器切换按钮（用户 2026-12-16 令）：显示当前内核 label，
+      // 点击弹出内核切换对话框（桌面仅 MPV，会给出明确提示）。
+      if (widget.onCoreTap != null && widget.core != null)
+        _toolText(
+          key: const ValueKey('player-core-switch'),
+          tooltip: '切换播放器内核',
+          label: widget.core!.label,
+          onPressed: widget.enabled ? () => _panel(() async {
+            widget.onCoreTap!();
+          }) : null,
+          width: 44,
+        ),
       if (widget.onSettings != null)
         _toolIcon(
           key: const ValueKey('player-settings'),
@@ -896,6 +925,27 @@ class _PlayerControlsState extends State<PlayerControls> {
           tooltip: '播放设置',
           icon: Icons.tune_rounded,
           onPressed: widget.enabled ? () => _panel(widget.onSettings!) : null,
+        ),
+      // 移动端也在选集旁提供片头片尾与内核切换（对齐桌面控制栏）。
+      if (widget.onSkipSegment != null)
+        _toolText(
+          key: const ValueKey('player-skip-segment'),
+          tooltip: '片头片尾（用当前位置设置）',
+          label: '片头片尾',
+          onPressed: widget.enabled
+              ? () => _panel(widget.onSkipSegment!)
+              : null,
+          width: 60,
+        ),
+      if (widget.onCoreTap != null && widget.core != null)
+        _toolText(
+          key: const ValueKey('player-core-switch'),
+          tooltip: '切换播放器内核',
+          label: widget.core!.label,
+          onPressed: widget.enabled ? () => _panel(() async {
+            widget.onCoreTap!();
+          }) : null,
+          width: 44,
         ),
       if (fullscreen)
         _toolIcon(
