@@ -125,7 +125,19 @@ class ParseInterfaceStore {
 }
 
 final _mediaExtensionPattern = RegExp(
-  r'\.(m3u8|mpd|mp4|m4v|mov|flv|mkv|webm|avi|rmvb|m4s|ts|mp3|m4a|aac|flac|wav|ogg)(\?|#|$)',
+  // 媒体后缀后面可能是 ?query、#fragment、&param（部分源把参数用 & 直连
+  // 在扩展名后，如 ...11.m3u8&t=hls&ct=1）、或路径继续（/seg.ts）。这些都
+  // 是可直接交给播放器的媒体地址，不该被当成网页去嗅探。
+  r'\.(m3u8|mpd|mp4|m4v|mov|flv|mkv|webm|avi|rmvb|m4s|ts|mp3|m4a|aac|flac|wav|ogg)([?&#/]|$)',
+  caseSensitive: false,
+);
+
+/// 常见的「无扩展名但就是媒体直链」的 CDN 域名/路径特征。
+/// 典型：字节/西瓜/抖音的 video/tos 分片地址，末尾没有 .mp4 后缀，
+/// 但 Content-Type 是视频。这类地址必须直接进播放器而非网页嗅探。
+final _directCdnPattern = RegExp(
+  r'(capcut\.com|byteimg\.com|bytecdn\.|ixigua\.com|douyin\.com|'
+  r'tiktok\.com|/video/tos/|/tos-alisg/|/obj/tos-)',
   caseSensitive: false,
 );
 
@@ -137,7 +149,20 @@ bool looksLikeDirectMedia(String url) {
           uri.host == '::1')) {
     return true;
   }
-  return _mediaExtensionPattern.hasMatch(url.split('#').first);
+  final head = url.split('#').first;
+  if (_mediaExtensionPattern.hasMatch(head)) return true;
+  // 明确的媒体 CDN 直链（无扩展名）。只在路径看起来像媒体资源时认，
+  // 避免把普通网页也误判成直链。
+  if (_directCdnPattern.hasMatch(head)) {
+    final path = uri?.path.toLowerCase() ?? '';
+    if (path.contains('/video/') ||
+        path.contains('/tos/') ||
+        path.contains('/obj/') ||
+        path.contains('/media/')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool looksLikeWebPage(String url) {
