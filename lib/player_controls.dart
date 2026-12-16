@@ -55,6 +55,10 @@ class PlayerControls extends StatefulWidget {
     this.core,
     this.onCoreTap,
     this.onSkipSegment,
+    this.onSetIntro,
+    this.onSetOutro,
+    this.introLabel = '片头',
+    this.outroLabel = '片尾',
     this.showTopBarBackButton = true,
     this.onControlsVisibilityChanged,
   });
@@ -103,6 +107,14 @@ class PlayerControls extends StatefulWidget {
   /// 片头片尾设置按钮（桌面/移动控制栏）。点开面板用当前播放位置设/更新
   /// 片头跳过点与片尾跳下一集点。宿主不提供时按钮不显示。
   final Future<void> Function()? onSkipSegment;
+
+  /// 片头、片尾两个独立按钮（用户 2026-12-16 令）：各自点击即用当前播放
+  /// 位置设置/更新跳过点，文案由宿主根据「是否已设置」动态给出。
+  /// 两者都提供时，控制栏渲染两个独立按钮，优先于上面的合并面板按钮。
+  final Future<void> Function()? onSetIntro;
+  final Future<void> Function()? onSetOutro;
+  final String introLabel;
+  final String outroLabel;
 
   /// 顶栏是否画返回箭头。宿主在同一角落另有常驻返回时传 false，
   /// 顶栏只留同尺寸占位，避免两个箭头重叠（两者行为相同）。
@@ -825,9 +837,30 @@ class _PlayerControlsState extends State<PlayerControls> {
           icon: Icons.grid_view_rounded,
           onPressed: widget.enabled ? () => _panel(widget.onEpisodes) : null,
         ),
-      // 片头片尾按钮紧挨选集（用户 2026-12-16 令）：点击弹出设置面板，
-      // 用当前播放位置设/更新片头跳过点与片尾跳下一集点。
-      if (showEpisodes && widget.onSkipSegment != null)
+      // 片头、片尾两个独立按钮紧挨选集（用户 2026-12-16 令）：各自点击
+      // 即用当前播放位置设置/更新跳过点，文案由宿主给出（设置/更新）。
+      if (showEpisodes &&
+          widget.onSetIntro != null &&
+          widget.onSetOutro != null) ...[
+        _toolText(
+          key: const ValueKey('player-set-intro'),
+          tooltip: '设置跳过片头的时间（用当前播放位置）',
+          label: widget.introLabel,
+          onPressed: widget.enabled
+              ? () => _panel(widget.onSetIntro!)
+              : null,
+          width: 56,
+        ),
+        _toolText(
+          key: const ValueKey('player-set-outro'),
+          tooltip: '设置跳过片尾的时间（用当前播放位置）',
+          label: widget.outroLabel,
+          onPressed: widget.enabled
+              ? () => _panel(widget.onSetOutro!)
+              : null,
+          width: 56,
+        ),
+      ] else if (showEpisodes && widget.onSkipSegment != null)
         _toolText(
           key: const ValueKey('player-skip-segment'),
           tooltip: '片头片尾（用当前位置设置）',
@@ -926,8 +959,27 @@ class _PlayerControlsState extends State<PlayerControls> {
           icon: Icons.tune_rounded,
           onPressed: widget.enabled ? () => _panel(widget.onSettings!) : null,
         ),
-      // 移动端也在选集旁提供片头片尾与内核切换（对齐桌面控制栏）。
-      if (widget.onSkipSegment != null)
+      // 移动端也在选集旁提供片头、片尾两个独立按钮（对齐桌面控制栏）。
+      if (widget.onSetIntro != null && widget.onSetOutro != null) ...[
+        _toolText(
+          key: const ValueKey('player-set-intro'),
+          tooltip: '设置跳过片头的时间（用当前播放位置）',
+          label: widget.introLabel,
+          onPressed: widget.enabled
+              ? () => _panel(widget.onSetIntro!)
+              : null,
+          width: 56,
+        ),
+        _toolText(
+          key: const ValueKey('player-set-outro'),
+          tooltip: '设置跳过片尾的时间（用当前播放位置）',
+          label: widget.outroLabel,
+          onPressed: widget.enabled
+              ? () => _panel(widget.onSetOutro!)
+              : null,
+          width: 56,
+        ),
+      ] else if (widget.onSkipSegment != null)
         _toolText(
           key: const ValueKey('player-skip-segment'),
           tooltip: '片头片尾（用当前位置设置）',
