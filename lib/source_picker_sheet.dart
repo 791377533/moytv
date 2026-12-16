@@ -352,14 +352,6 @@ class _SitePickerDialogState extends State<SitePickerDialog> {
                     color: colors.onSurfaceVariant,
                   ),
                 ),
-              ] else if (widget.onDeleteSite != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '长按站点可删除',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
               ],
               if (_flipEnabled) ...[
                 _zoneTabs(theme, colors),
