@@ -126,8 +126,22 @@ class PyContract {
     final froms = fromRaw.isEmpty ? ['默认'] : fromRaw.split('\$\$\$');
     final groups = urlRaw.isEmpty ? <String>[] : urlRaw.split('\$\$\$');
     final episodes = <Episode>[];
+    // 线路名可能重复（多个源都叫「默认」/「在线播放」/同名线路）。若直接用
+    // 原名当 flag，详情层按 flag 去重时会把多条线路误当成一条，线路切换按钮
+    // 就不出现、集数也会混在一起。这里给重复名追加序号保证唯一。
+    final usedFlags = <String>{};
     for (var g = 0; g < groups.length; g++) {
-      final flag = g < froms.length ? froms[g] : '线路${g + 1}';
+      var flag = g < froms.length && froms[g].isNotEmpty
+          ? froms[g].trim()
+          : '线路${g + 1}';
+      if (usedFlags.contains(flag)) {
+        var n = 2;
+        while (usedFlags.contains('$flag$n')) {
+          n++;
+        }
+        flag = '$flag$n';
+      }
+      usedFlags.add(flag);
       for (final segment in groups[g].split('#')) {
         final trimmed = segment.trim();
         if (trimmed.isEmpty) continue;
