@@ -2866,6 +2866,48 @@ class _PlayerScreenState extends State<PlayerScreen>
     setState(() => _episodePanelVisible = !_episodePanelVisible);
   }
 
+  /// 控制栏「片头片尾」按钮：弹出独立设置面板，用当前播放位置设/更新。
+  /// 这样无论侧栏选集面板是否可见，桌面/移动/全屏下都能设置跳过点。
+  Future<void> _openSkipSegmentPanel() async {
+    if (_closed) return;
+    _interactions.cancel();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.skip_next_rounded, size: 18),
+            SizedBox(width: 8),
+            Text('片头 / 片尾'),
+          ],
+        ),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '播放到片头结束处点「设片头」，到片尾开始处点「设片尾」；'
+                '再次点击可更新。设置后每次播放会自动跳过片头、片尾进下一集。',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              _skipSegmentButtons(),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _closed = true;
@@ -3601,6 +3643,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             onOrientationMode: _mobile ? _setOrientationMode : null,
             core: _effectiveCore,
             onCoreTap: _openCoreDialog,
+            onSkipSegment: _openSkipSegmentPanel,
           );
     final layeredControls = Stack(
       fit: StackFit.expand,
