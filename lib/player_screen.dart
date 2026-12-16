@@ -3648,11 +3648,13 @@ class _PlayerScreenState extends State<PlayerScreen>
             onSkipSegment: _openSkipSegmentPanel,
             onSetIntro: _setIntroFromCurrent,
             onSetOutro: _setOutroFromCurrent,
+            // 用户 2026-12-16 令：设置后按钮只显示跳过时间（如 15s），
+            // 不再带「片头/片尾✓」文字与对号；未设置才显示「片头/片尾」提示。
             introLabel: _skipSegment.hasIntro
-                ? '片头✓${_skipSegment.intro.toStringAsFixed(0)}s'
+                ? '${_skipSegment.intro.toStringAsFixed(0)}s'
                 : '片头',
             outroLabel: _skipSegment.hasOutro
-                ? '片尾✓${_skipSegment.outro.toStringAsFixed(0)}s'
+                ? '${_skipSegment.outro.toStringAsFixed(0)}s'
                 : '片尾',
           );
     final layeredControls = Stack(
