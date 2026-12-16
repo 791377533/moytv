@@ -2836,28 +2836,30 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// 用当前播放位置设置/更新片头点：再次点击即覆盖。
+  /// 用当前播放位置设置/更新片头点：第一次点击=设置，再点=更新（覆盖）。
   Future<void> _setIntroFromCurrent() async {
     final at = _currentPosition;
     if (at <= 0) {
       _notice('请先播放视频，再定位到片头结束处点击');
       return;
     }
+    final updating = _skipSegment.hasIntro;
     await _skipStore.setIntro(widget.detail.drama.id, at);
     setState(() => _skipSegment = _skipStore.read(widget.detail.drama.id));
-    _notice('片头跳过点已设为 ${at.toStringAsFixed(0)} 秒（再点可更新）');
+    _notice('${updating ? '更新' : '设置'}跳过片头的时间：${at.toStringAsFixed(0)} 秒');
   }
 
-  /// 用当前播放位置设置/更新片尾点（该位置开始即跳下一集）。
+  /// 用当前播放位置设置/更新片尾点：第一次点击即设置，再点即更新。
   Future<void> _setOutroFromCurrent() async {
     final at = _currentPosition;
     if (at <= 0) {
       _notice('请先播放视频，再定位到片尾开始处点击');
       return;
     }
+    final updating = _skipSegment.hasOutro;
     await _skipStore.setOutro(widget.detail.drama.id, at);
     setState(() => _skipSegment = _skipStore.read(widget.detail.drama.id));
-    _notice('片尾跳过点已设为 ${at.toStringAsFixed(0)} 秒（再点可更新）');
+    _notice('${updating ? '更新' : '设置'}跳过片尾的时间：${at.toStringAsFixed(0)} 秒');
   }
 
   void _toggleEpisodePanel() {
@@ -3644,6 +3646,14 @@ class _PlayerScreenState extends State<PlayerScreen>
             core: _effectiveCore,
             onCoreTap: _openCoreDialog,
             onSkipSegment: _openSkipSegmentPanel,
+            onSetIntro: _setIntroFromCurrent,
+            onSetOutro: _setOutroFromCurrent,
+            introLabel: _skipSegment.hasIntro
+                ? '片头✓${_skipSegment.intro.toStringAsFixed(0)}s'
+                : '片头',
+            outroLabel: _skipSegment.hasOutro
+                ? '片尾✓${_skipSegment.outro.toStringAsFixed(0)}s'
+                : '片尾',
           );
     final layeredControls = Stack(
       fit: StackFit.expand,
