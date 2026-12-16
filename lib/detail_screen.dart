@@ -2081,31 +2081,59 @@ class _DetailScreenState extends State<DetailScreen> {
     final flags = _playFlags(detail);
     if (flags.length < 2) return const SizedBox.shrink();
     final selected = _selectedFlag ?? flags.first;
+    final colors = Theme.of(context).colorScheme;
+    // 每条线路各有多少集，显示在 chip 上，用户一眼能看出「共几条线路、
+    // 各多少集」，不再以为集数凭空少了一半。
+    final counts = <String, int>{};
+    for (final ep in detail.episodes) {
+      final flag = (ep.raw['flag'] as String? ?? '').trim();
+      counts[flag] = (counts[flag] ?? 0) + 1;
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final flag in flags)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  key: ValueKey('play-flag-$flag'),
-                  label: Text(flag),
-                  selected: flag == selected,
-                  onSelected: (_) {
-                    if (flag == selected) return;
-                    setState(() {
-                      _selectedFlag = flag;
-                      _episodePage = 0;
-                      _embeddedIndex = null;
-                    });
-                  },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                Icon(Icons.alt_route_rounded,
+                    size: 15, color: colors.primary),
+                const SizedBox(width: 5),
+                Text(
+                  '播放线路 · 共 ${flags.length} 条（切换后显示对应线路的剧集）',
+                  style: TextStyle(fontSize: 12, color: colors.primary),
                 ),
-              ),
-          ],
-        ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final flag in flags)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      key: ValueKey('play-flag-$flag'),
+                      avatar: const Icon(Icons.play_circle_outline, size: 16),
+                      label: Text('$flag · ${counts[flag] ?? 0}集'),
+                      selected: flag == selected,
+                      onSelected: (_) {
+                        if (flag == selected) return;
+                        setState(() {
+                          _selectedFlag = flag;
+                          _episodePage = 0;
+                          _embeddedIndex = null;
+                        });
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
