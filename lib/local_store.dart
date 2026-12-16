@@ -191,7 +191,20 @@ class LocalStore extends ChangeNotifier {
     return profile.allows(source);
   }
 
+  /// 用户 2026-12-16 令：内置源全部去掉，片库只显示用户自己导入的源。
+  /// 内置源包括：内置 Go 站（红果等 SourceSite.values）、内置 py 小站
+  /// （由 BuiltinPySites 注册进 importedSites 但 origin=builtin）、自定义
+  /// config 源与网盘源。这里只保留 origin=import 的用户导入源。
+  /// 注意：这是展示/导航层过滤；底层 byId 仍可取内置站，影响不到播放内核。
+  static const bool onlyImportedSources = true;
+
   List<SourceSite> get sources {
+    if (onlyImportedSources) {
+      return SourceSite.importedSites.values
+          .where((site) => site.origin == SourceSite.originImport)
+          .where((site) => allowsSource(site.id))
+          .toList();
+    }
     final builtIn = SourceSite.values.where((site) => allowsSource(site.id));
     final custom = _customSources
         .where((site) => allowsSource(site.id))
