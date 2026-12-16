@@ -142,21 +142,25 @@ class PyContract {
         flag = '$flag$n';
       }
       usedFlags.add(flag);
+      // 每条线路（group）内从 1 独立编号。多条线路是同一部剧的不同取流源，
+      // 用全局 episodes.length+1 会让第二条线路从「第11集」开始（用户反馈）。
+      // 线路内编号也切合语义：同一集在不同线路应保持同一个集号，切线路后
+      // 观看进度（watched.episode）才能对得上。
+      var episodeInGroup = 0;
       for (final segment in groups[g].split('#')) {
         final trimmed = segment.trim();
         if (trimmed.isEmpty) continue;
         final at = trimmed.indexOf('\$');
-        final name = at > 0
-            ? trimmed.substring(0, at)
-            : '第${episodes.length + 1}集';
+        final rawName = at > 0 ? trimmed.substring(0, at).trim() : '';
         final playId = at > 0 ? trimmed.substring(at + 1) : trimmed;
         if (playId.isEmpty) continue;
+        episodeInGroup++;
         episodes.add(
           Episode({
             'id': playId,
-            'title': name,
+            'title': rawName.isEmpty ? '第$episodeInGroup集' : rawName,
             'flag': flag,
-          }, episodes.length + 1),
+          }, episodeInGroup),
         );
       }
     }
